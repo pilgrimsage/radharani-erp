@@ -22,7 +22,7 @@ class SaleCanceller
     public static function allowed(Sale $sale): bool
     {
         $user = Auth::user();
-        if (! $user || $sale->isCancelled()) {
+        if (! $user || $sale->isCancelled() || ($sale->relationLoaded('returns') ? $sale->returns->isNotEmpty() : $sale->returns()->exists())) {
             return false;
         }
 
@@ -40,6 +40,9 @@ class SaleCanceller
             $sale = Sale::lockForUpdate()->with('items', 'payments')->findOrFail($sale->id);
             if ($sale->cancellation()->exists()) {
                 throw new \RuntimeException('This sale is already cancelled.');
+            }
+            if ($sale->returns()->exists()) {
+                throw new \RuntimeException('This sale already has a return. Return any remaining pieces from its bill.');
             }
 
             $held = 0.0;

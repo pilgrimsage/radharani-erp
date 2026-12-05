@@ -133,7 +133,7 @@
                             <div class="grid grid-cols-1 sm:grid-cols-4 gap-4">
                                 <x-ui.field label="Metal" for="hr-metal"><select id="hr-metal" wire:model.live="metal" class="rj-select">@foreach ($metals as $k => $v)<option value="{{ $k }}">{{ $v }}</option>@endforeach</select></x-ui.field>
                                 <x-ui.field label="Subcategory" for="hr-cat" error="categoryId"><select id="hr-cat" wire:model="categoryId" class="rj-select"><option value="">Choose...</option>@foreach ($categories as $c)<option value="{{ $c->id }}">{{ $c->name }}</option>@endforeach</select></x-ui.field>
-                                <x-ui.field label="Carat" for="hr-pur" error="purity"><select id="hr-pur" wire:model="purity" class="rj-select">@foreach ($purities[$metal] ?? [] as $p)<option value="{{ $p }}">{{ $p }}</option>@endforeach</select></x-ui.field>
+                                <x-ui.field label="Purity" for="hr-pur" error="purity"><select id="hr-pur" wire:key="hr-purity-{{ $metal }}" wire:model="purity" class="rj-select">@foreach ($purities[$metal] ?? [] as $p)<option value="{{ $p }}">{{ $p }}</option>@endforeach</select></x-ui.field>
                                 <x-ui.field label="Add to packet" for="hr-pkt" optional><select id="hr-pkt" wire:model="packetId" class="rj-select"><option value="">Decide later</option>@foreach ($packets as $p)<option value="{{ $p->id }}">{{ $p->code }}{{ $p->box ? ' (' . $p->box->code . ')' : '' }}</option>@endforeach</select></x-ui.field>
                             </div>
                             <div>

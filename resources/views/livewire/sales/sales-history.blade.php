@@ -39,11 +39,11 @@
 
         @forelse ($sales as $sale)
             <tr wire:key="sale-{{ $sale->id }}">
-                <td class="rj-code text-ink_text-primary">{{ $sale->confirmed_by_accountant ? $sale->invoice_number : '#' . $sale->id }}</td>
+                <td class="rj-code text-ink_text-primary">{{ $sale->confirmed_by_accountant ? $sale->bill_number : '#' . $sale->id }}</td>
                 <td class="text-ink_text-primary">{{ $sale->customer->name ?? '—' }}</td>
                 <td class="text-[12.5px] text-ink_text-secondary whitespace-nowrap">{{ $sale->created_at?->format('d M Y') }}</td>
                 <td class="text-right tabular text-ink_text-primary">₹{{ number_format($sale->total, 2) }}</td>
-                @php $bal = $sale->cancellation ? 0 : $sale->total - (float) $sale->payments_sum_amount; @endphp
+                @php $bal = $sale->cancellation ? 0 : $sale->balance; @endphp
                 <td class="text-right tabular {{ $bal > 0.005 ? 'text-warning font-semibold' : 'text-ink_text-muted' }}">{{ $bal > 0.005 ? '₹' . number_format($bal, 2) : '-' }}</td>
                 <td>
                     @if ($sale->cancellation)

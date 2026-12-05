@@ -5,16 +5,13 @@ use App\Livewire\Concerns\WithDataTable;
 use App\Support\MessageTemplates;
 use Illuminate\Validation\Rule;
 use App\Models\Sales\Sale;
-use App\Models\Stock\Item;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Livewire\Component;
 
 /**
- * Sale Verification Queue (admin only). Verifying confirms the sale, takes the original Tally
- * bill number the admin types in (it replaces the holding reference, 8 Oct change list, 12.5),
- * flips the pieces from reserved to sold and queues the customer's confirmation message.
- * invoice_number is set once, here, together with confirmed_by_accountant: the narrow, documented
- * exception to rule 1. A sale with a balance can still be verified.
+ * Verification marks pieces sold and queues the confirmation. If the admin
+ * has a Tally number, it replaces the holding reference at verification.
  */
 class SaleVerificationQueue extends Component
 {
@@ -37,12 +34,14 @@ class SaleVerificationQueue extends Component
     public ?int $verifyingId = null;
     public bool $showVerify = false;
     public string $tallyNumber = '';
+    public bool $withoutTallyNumber = false;
 
     public function startVerify(int $saleId): void
     {
         abort_unless(Auth::user()?->can('sale.approve'), 403);
         $this->verifyingId = Sale::notCancelled()->where('confirmed_by_accountant', false)->findOrFail($saleId)->id;
         $this->tallyNumber = '';
+        $this->withoutTallyNumber = false;
         $this->resetValidation();
         $this->showVerify = true;
     }
@@ -51,37 +50,47 @@ class SaleVerificationQueue extends Component
     {
         abort_unless(Auth::user()?->can('sale.approve'), 403);
 
-        $this->tallyNumber = trim($this->tallyNumber);
-        $this->validate([
-            'tallyNumber' => ['required', 'string', 'max:50', Rule::unique('sales', 'invoice_number')],
-        ], [
-            'tallyNumber.required' => 'Enter the bill number from Tally.',
-            'tallyNumber.unique' => 'This Tally bill number is already on another sale.',
-        ], ['tallyNumber' => 'Tally bill number']);
-
-        $sale = Sale::with('items', 'customer')->findOrFail($this->verifyingId);
-        if ($sale->confirmed_by_accountant || $sale->isCancelled()) {
-            $this->showVerify = false;
-
-            return;
+        $this->tallyNumber = $this->withoutTallyNumber ? '' : trim($this->tallyNumber);
+        $this->resetValidation('tallyNumber');
+        if (! $this->withoutTallyNumber) {
+            $this->validate([
+                'tallyNumber' => ['required', 'string', 'max:50', Rule::unique('sales', 'invoice_number')],
+            ], [
+                'tallyNumber.required' => 'Enter the bill number from Tally.',
+                'tallyNumber.unique' => 'This Tally bill number is already on another sale.',
+            ], ['tallyNumber' => 'Tally bill number']);
         }
 
-        $sale->update(['confirmed_by_accountant' => true, 'invoice_number' => $this->tallyNumber]);
+        $verified = DB::transaction(function () {
+            $sale = Sale::with('items', 'customer')->lockForUpdate()->findOrFail($this->verifyingId);
+            if ($sale->confirmed_by_accountant || $sale->isCancelled()) {
+                return false;
+            }
 
-        // Per-item update (not a mass whereIn) so each item's own activity-log timeline picks up reserved -> sold.
-        $sale->items->where('status', 'reserved')->each(fn ($item) => $item->update(['status' => 'sold']));
+            $sale->update([
+                'confirmed_by_accountant' => true,
+                'verified_without_tally' => $this->withoutTallyNumber,
+                'invoice_number' => $this->withoutTallyNumber ? $sale->invoice_number : $this->tallyNumber,
+            ]);
 
-        // A sale that delivers a custom order completes that order.
-        \App\Models\Orders\Order::where('converted_sale_id', $sale->id)->whereIn('status', ['placed', 'confirmed', 'ready'])->get()->each->update(['status' => 'delivered']);
+            $sale->items->where('status', 'reserved')->each(fn ($item) => $item->update(['status' => 'sold']));
 
-        // The walk-in customer has no number to send a confirmation to.
-        if (! $sale->customer?->is_walk_in) {
-            MessageTemplates::queue('sale_confirmation', $sale->customer, MessageTemplates::saleConfirmation($sale->fresh('payments')), 'sale', $sale->id);
-        }
+            // A sale that delivers a custom order completes that order.
+            \App\Models\Orders\Order::where('converted_sale_id', $sale->id)->whereIn('status', ['placed', 'confirmed', 'ready'])->get()->each->update(['status' => 'delivered']);
+
+            // The walk-in customer has no number to send a confirmation to.
+            if (! $sale->customer?->is_walk_in) {
+                MessageTemplates::queue('sale_confirmation', $sale->customer, MessageTemplates::saleConfirmation($sale->fresh('payments')), 'sale', $sale->id);
+            }
+
+            return true;
+        });
 
         $this->showVerify = false;
-        $this->dispatch('toast', message: "Sale verified as Tally bill {$this->tallyNumber}.", type: 'success');
-        $this->reset(['verifyingId', 'tallyNumber']);
+        if ($verified) {
+            $this->dispatch('toast', message: $this->withoutTallyNumber ? 'Sale verified without a Tally bill number.' : "Sale verified as Tally bill {$this->tallyNumber}.", type: 'success');
+        }
+        $this->reset(['verifyingId', 'tallyNumber', 'withoutTallyNumber']);
     }
 
     public function render()

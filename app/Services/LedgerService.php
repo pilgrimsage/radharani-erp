@@ -107,7 +107,7 @@ class LedgerService
         $paid = 0.0;
         $running = 0.0;
 
-        $allSales = $customer->sales()->with('payments', 'cancellation')->orderBy('id')->get();
+        $allSales = $customer->sales()->with('payments', 'cancellation', 'returns')->orderBy('id')->get();
         $sales = $allSales->reject(fn ($s) => $s->cancellation);
         $events = collect();
         // A cancelled sale is neither billed nor paid: a note says so, and what it paid is held as an advance (below).
@@ -118,6 +118,12 @@ class LedgerService
             $events->push(['at' => $sale->created_at, 'label' => 'Sale ' . $sale->bill_number . ' (' . $sale->items()->count() . ' ' . \Illuminate\Support\Str::plural('piece', $sale->items()->count()) . ')', 'billed' => (float) $sale->total, 'paid' => 0.0]);
             foreach ($sale->payments as $p) {
                 $events->push(['at' => $p->created_at, 'label' => 'Paid by ' . \App\Models\Sales\SalePayment::MODES[$p->mode] . ' for ' . $sale->bill_number, 'billed' => 0.0, 'paid' => (float) $p->amount]);
+            }
+            foreach ($sale->returns as $return) {
+                $events->push([
+                    'at' => $return->created_at, 'label' => 'Return #' . $return->id . ' for ' . $sale->bill_number,
+                    'billed' => -(float) $return->amount, 'paid' => -(float) $return->settlement_amount,
+                ]);
             }
         }
 

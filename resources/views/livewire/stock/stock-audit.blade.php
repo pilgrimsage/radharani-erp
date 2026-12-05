@@ -9,6 +9,9 @@
     @if (! $box)
         <div class="grid grid-cols-1 xl:grid-cols-2 gap-6 items-start">
             <x-ui.card :padding="false" title="Choose a box to audit" subtitle="The last audit date is shown for each box" icon="archive">
+                <div class="px-5 py-3">
+                    <input type="search" wire:model.live.debounce.250ms="boxSearch" aria-label="Search by box code" placeholder="Search by box code" class="rj-input">
+                </div>
                 <ul class="divide-y divide-line-light max-h-[520px] overflow-y-auto">
                     @forelse ($boxes as $b)
                         <li class="flex items-center gap-3 px-5 py-3" wire:key="ab-{{ $b->id }}">
@@ -21,7 +24,7 @@
                             <x-ui.button size="sm" icon="scan" wire:click="start({{ $b->id }})">Start</x-ui.button>
                         </li>
                     @empty
-                        <li><x-ui.empty-state icon="archive" title="No boxes" compact /></li>
+                        <li><x-ui.empty-state icon="archive" :title="$boxSearch ? 'No matching boxes' : 'No boxes'" compact /></li>
                     @endforelse
                 </ul>
             </x-ui.card>
@@ -74,10 +77,23 @@
                 @if (count($extra))
                     <x-ui.card :padding="false" title="Extra" subtitle="Scanned, but not expected in this box" icon="alert-triangle">
                         <ul class="divide-y divide-line-light">
-                            @foreach ($extra as $i => $e)
-                                <li class="flex items-center gap-3 px-5 py-2.5" wire:key="ax-{{ $i }}-{{ $e['code'] }}">
+                            @foreach ($extra as $e)
+                                <li class="flex items-center gap-3 px-5 py-2.5" wire:key="ax-{{ md5($e['code']) }}">
                                     <span class="rj-code flex-1">{{ $e['code'] }}</span>
-                                    <x-ui.button variant="ghost" size="icon-sm" icon="x" wire:click="unmarkExtra({{ $i }})" aria-label="Remove {{ $e['code'] }}" />
+                                    <x-ui.button variant="ghost" size="icon-sm" icon="x" wire:click="unmarkExtra(@js($e['code']))" aria-label="Remove {{ $e['code'] }}" />
+                                </li>
+                            @endforeach
+                        </ul>
+                    </x-ui.card>
+                @endif
+
+                @if ($scanned->isNotEmpty())
+                    <x-ui.card :padding="false" title="Present" icon="check-circle">
+                        <ul class="divide-y divide-line-light max-h-[360px] overflow-y-auto">
+                            @foreach ($scanned as $item)
+                                <li class="flex items-center gap-3 px-5 py-2.5" wire:key="ap-{{ $item->id }}">
+                                    <span class="rj-code flex-1">{{ $item->label }}</span>
+                                    <x-ui.button variant="ghost" size="icon-sm" icon="x" wire:click="unmarkPresent({{ $item->id }})" aria-label="Remove scan for {{ $item->label }}" />
                                 </li>
                             @endforeach
                         </ul>
@@ -101,7 +117,8 @@
             <x-ui.card class="xl:sticky xl:top-24" title="This audit" icon="clipboard">
                 <dl class="rj-dl">
                     <div><dt>Expected</dt><dd class="tabular">{{ $expected->count() }}</dd></div>
-                    <div><dt>Present</dt><dd class="tabular text-success font-semibold">{{ count($present) }}</dd></div>
+                    <div><dt>Scanned</dt><dd class="tabular">{{ $scanned->count() + count($extra) }}</dd></div>
+                    <div><dt>Present</dt><dd class="tabular text-success font-semibold">{{ $scanned->count() }}</dd></div>
                     <div><dt>Missing so far</dt><dd class="tabular {{ $missing->count() ? 'text-warning font-semibold' : '' }}">{{ $missing->count() }}</dd></div>
                     <div><dt>Extra</dt><dd class="tabular {{ count($extra) ? 'text-warning font-semibold' : '' }}">{{ count($extra) }}</dd></div>
                 </dl>
@@ -118,12 +135,24 @@
 
     @if ($viewing)
         <x-ui.modal wire:model="showView" :title="'Audit of ' . $viewing->box->code" :subtitle="$viewing->created_at->format('j M Y, g:i a') . ' · ' . $viewing->user->name" icon="clipboard" max-width="lg">
-            <p class="text-[13px] text-ink_text-secondary mb-3">{{ $viewing->expected_count }} expected · {{ $viewing->present_count }} present · {{ $viewing->missing_count }} missing · {{ $viewing->extra_count }} extra</p>
+            <p class="text-[13px] text-ink_text-secondary mb-3">At audit: {{ $viewing->expected_count }} expected · {{ $viewing->present_count }} present · {{ $viewing->missing_count }} missing · {{ $viewing->extra_count }} extra</p>
+            @if ($currentExpected !== null)
+                <p class="text-[13px] mb-3">Current expected stock: {{ $currentExpected }}</p>
+            @endif
             @if ($viewing->note)<p class="text-[13px] mb-3">{{ $viewing->note }}</p>@endif
             <ul class="divide-y divide-line-light max-h-[320px] overflow-y-auto">
                 @forelse ($viewing->lines->where('result', '!=', 'present') as $l)
                     <li class="flex items-center gap-3 py-2"><span class="rj-code flex-1">{{ $l->code }}</span>
-                        <x-ui.badge size="sm" :tone="$l->result === 'missing' ? 'danger' : 'warning'">{{ ucfirst($l->result) }}</x-ui.badge></li>
+                        @if ($l->correction)
+                            <x-ui.badge size="sm" tone="success">Removed from box</x-ui.badge>
+                        @else
+                            <x-ui.badge size="sm" :tone="$l->result === 'missing' ? 'danger' : 'warning'">{{ ucfirst($l->result) }}</x-ui.badge>
+                            @if ($l->result === 'missing' && in_array($l->item_id, $reconcilableItems))
+                                <x-ui.button variant="danger-soft" size="sm" wire:click="reconcileMissing({{ $l->id }})"
+                                    wire:confirm="Remove this missing piece from the box and put it on hold?">Remove from box</x-ui.button>
+                            @endif
+                        @endif
+                    </li>
                 @empty
                     <li class="py-3 text-[13px] text-success">Everything matched.</li>
                 @endforelse

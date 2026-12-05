@@ -10,6 +10,9 @@
             @if ($sale->balance > 0)<x-ui.badge tone="danger" size="lg">Balance ₹{{ number_format($sale->balance, 2) }}</x-ui.badge>@endif
         </x-slot:meta>
         <x-slot:actions>
+            @if ($canReturn)
+                <x-ui.button variant="secondary" wire:click="startReturn">Return items</x-ui.button>
+            @endif
             @if ($canCancel)
                 <x-ui.button variant="danger-soft" icon="x-circle" wire:click="startCancel({{ $sale->id }})" target="startCancel">Cancel sale</x-ui.button>
             @endif
@@ -92,7 +95,7 @@
                 <dl class="rj-dl">
                     <div><dt>Customer</dt><dd>{{ $sale->customer->name }}<span class="block text-[12.5px] text-ink_text-muted tabular">{{ $sale->customer->phone }}</span>@if ($sale->customer->gstin)<span class="block text-[12.5px] text-ink_text-muted rj-code">GSTIN {{ $sale->customer->gstin }}</span>@endif @if (! $sale->customer->is_walk_in && trim((string) $sale->customer->address) !== '')<span class="block text-[12.5px] text-ink_text-muted">{{ $sale->customer->address }}</span>@endif</dd></div>
                     <div><dt>Entered by</dt><dd>{{ $sale->created_at->format('j M Y, g:i a') }} · {{ $sale->creator?->name }}</dd></div>
-                    @if ($sale->confirmed_by_accountant)<div><dt>Tally bill number</dt><dd class="rj-code">{{ $sale->invoice_number }}</dd></div>@endif
+                    @if ($sale->confirmed_by_accountant)<div><dt>Tally bill number</dt><dd class="rj-code">{{ $sale->tally_number ?? 'Unassigned' }}</dd></div>@endif
                     @if ($sale->referrer)<div><dt>Referred by</dt><dd>{{ $sale->referrer->name }}</dd></div>@endif
                     @if ($sale->order_override_note)<div><dt>Sold over an order hold</dt><dd>{{ $sale->order_override_note }}</dd></div>@endif
                     @if ($sale->accountant_note)<div><dt>Notes</dt><dd>{{ $sale->accountant_note }}</dd></div>@endif
@@ -100,5 +103,72 @@
             </x-ui.card>
         </div>
     </div>
+    @if ($sale->returns->isNotEmpty())
+        <x-ui.card title="Returns" class="mt-6">
+            @foreach ($sale->returns as $return)
+                <div class="border-b border-line-light last:border-0 py-3" wire:key="sale-return-{{ $return->id }}">
+                    <p class="font-semibold">Return #{{ $return->id }} · {{ $return->created_at->format('j M Y, g:i a') }}</p>
+                    <p>{{ $return->items->pluck('label')->join(', ') }} · ₹{{ number_format($return->amount, 2) }}</p>
+                    <p>{{ $return->reason }}</p>
+                    @if ($return->amount > $return->settlement_amount)
+                        <p>Applied to bill balance: ₹{{ number_format($return->amount - $return->settlement_amount, 2) }}</p>
+                    @endif
+                    @if ($return->settlement_amount > 0)
+                        <p>{{ $returnSettlements[$return->settlement] }}: ₹{{ number_format($return->settlement_amount, 2) }}</p>
+                    @endif
+                </div>
+            @endforeach
+        </x-ui.card>
+    @endif
+
+    @if ($showReturn)
+        <x-ui.modal wire:model="showReturn" title="Return items" submit="recordReturn" max-width="lg">
+            <div class="space-y-4">
+                <fieldset class="space-y-2">
+                    <legend class="rj-label">Pieces received</legend>
+                    @foreach ($returnable as $item)
+                        <label class="flex items-center gap-2" wire:key="return-piece-{{ $item->id }}">
+                            <input type="checkbox" wire:model.live="returnItems" value="{{ $item->id }}">
+                            <span>{{ $item->label }} · {{ $item->category }}</span>
+                            <span class="ml-auto tabular">₹{{ number_format($returnAmounts[$item->id], 2) }}</span>
+                        </label>
+                    @endforeach
+                    @error('returnItems')<p class="rj-error">{{ $message }}</p>@enderror
+                    @error('returnItems.*')<p class="rj-error">{{ $message }}</p>@enderror
+                </fieldset>
+                @php
+                    $selectedIds = array_filter($returnItems, fn ($id) => is_int($id) || (is_string($id) && ctype_digit($id)));
+                    $returnValue = array_sum(array_intersect_key($returnAmounts, array_flip($selectedIds)));
+                    $payout = max(0, $returnValue - $sale->balance);
+                @endphp
+                <p class="text-[13px]">Return value ₹{{ number_format($returnValue, 2) }} · Applied to balance ₹{{ number_format(min($returnValue, $sale->balance), 2) }} · Credit or refund ₹{{ number_format($payout, 2) }}</p>
+                <x-ui.field label="Receiving packet" for="return-packet" error="returnPacket">
+                    <select id="return-packet" wire:model="returnPacket" class="rj-select">
+                        <option value="">Choose a packet in the vault</option>
+                        @foreach ($returnPackets as $packet)
+                            <option value="{{ $packet->id }}">{{ $packet->code }}{{ $packet->box ? ' · ' . $packet->box->code : '' }}</option>
+                        @endforeach
+                    </select>
+                </x-ui.field>
+                <x-ui.field label="Settlement" for="return-settlement" error="returnSettlement">
+                    <select id="return-settlement" wire:model="returnSettlement" class="rj-select">
+                        @foreach ($returnSettlements as $value => $label)
+                            @if ($value !== 'credit' || ! $sale->customer->is_walk_in)
+                                <option value="{{ $value }}">{{ $label }}</option>
+                            @endif
+                        @endforeach
+                    </select>
+                </x-ui.field>
+                <x-ui.field label="Reason" for="return-reason" error="returnReason">
+                    <input id="return-reason" type="text" wire:model="returnReason" maxlength="255" class="rj-input">
+                </x-ui.field>
+            </div>
+            <x-slot:footer>
+                <x-ui.button variant="secondary" x-on:click="show = false">Back</x-ui.button>
+                <x-ui.button type="submit" target="recordReturn">Record return</x-ui.button>
+            </x-slot:footer>
+        </x-ui.modal>
+    @endif
+
     <x-sales.cancel-modal />
 </div>

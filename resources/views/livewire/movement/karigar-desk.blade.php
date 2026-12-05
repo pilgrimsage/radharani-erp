@@ -182,7 +182,12 @@
                                     </select>
                                 </x-ui.field>
                                 <x-ui.field label="Carat / purity" for="kr-pur" error="receivePurity">
-                                    <input id="kr-pur" type="text" wire:model="receivePurity" maxlength="10" class="rj-input">
+                                    <input id="kr-pur" type="text" wire:model="receivePurity" maxlength="10" list="kr-pur-options" class="rj-input">
+                                    <datalist id="kr-pur-options">
+                                        @foreach ($purities[$batch->metal] ?? [] as $purityOption)
+                                            <option value="{{ $purityOption }}"></option>
+                                        @endforeach
+                                    </datalist>
                                 </x-ui.field>
                             </div>
                             <x-ui.field label="Weight of each piece (g)" for="kr-weights" error="weights" hint="One per piece, separated by spaces or new lines. Each piece gets an internal code and waits in Pending Review.">

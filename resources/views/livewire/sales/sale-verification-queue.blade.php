@@ -1,5 +1,5 @@
 <div>
-    <x-ui.page-header title="Sale Verification Queue" subtitle="Verifying confirms the sale with the original Tally bill number, flips its pieces from reserved to sold, and queues the customer message."
+    <x-ui.page-header title="Sale Verification Queue" subtitle="Verifying marks the reserved pieces as sold and queues the customer message."
         :crumbs="[['label' => 'Sales & Billing', 'href' => route('sales.history')], ['label' => 'Verification Queue']]" />
 
     <x-ui.datatable :paginator="$pending">
@@ -51,9 +51,15 @@
 
     <x-ui.modal wire:model="showVerify" title="Verify this sale" icon="check-circle" max-width="md" submit="verify"
         subtitle="The pieces become sold. Only an admin can cancel a sale after this. A balance does not stop verification.">
-        <x-ui.field label="Tally bill number" for="vq-tally" error="tallyNumber" hint="The original bill number from Tally. It replaces the system's holding reference.">
-            <input id="vq-tally" type="text" wire:model="tallyNumber" maxlength="50" class="rj-input rj-code @error('tallyNumber') is-invalid @enderror" autocomplete="off" autofocus>
-        </x-ui.field>
+        <label class="flex items-center gap-2 mb-3">
+            <input type="checkbox" wire:model.live="withoutTallyNumber">
+            Verify without Tally bill number
+        </label>
+        @unless ($withoutTallyNumber)
+            <x-ui.field label="Tally bill number" for="vq-tally" error="tallyNumber" hint="The original bill number from Tally. It replaces the system's holding reference.">
+                <input id="vq-tally" type="text" wire:model="tallyNumber" maxlength="50" class="rj-input rj-code @error('tallyNumber') is-invalid @enderror" autocomplete="off" autofocus>
+            </x-ui.field>
+        @endunless
         <x-slot:footer>
             <x-ui.button variant="secondary" x-on:click="show = false">Cancel</x-ui.button>
             <x-ui.button type="submit" target="verify" icon="check">Verify sale</x-ui.button>

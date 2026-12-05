@@ -34,7 +34,7 @@ class SalesHistory extends Component
 
     public function render()
     {
-        $query = Sale::with('customer')->withSum('payments', 'amount')
+        $query = Sale::with('customer')->withSum('payments', 'amount')->withSum('returns', 'amount')->withSum('returns', 'settlement_amount')
             ->when($this->search, fn ($q) => $q->where(fn ($q) => $q
                 ->where('invoice_number', 'like', "%{$this->search}%")
                 ->orWhere('id', ltrim($this->search, '#'))
@@ -43,7 +43,7 @@ class SalesHistory extends Component
             ->when($this->status === 'cancelled', fn ($q) => $q->whereHas('cancellation'), fn ($q) => $q->notCancelled())
             ->when($this->status === 'verified', fn ($q) => $q->where('confirmed_by_accountant', true))
             ->when($this->status === 'reserved', fn ($q) => $q->where('confirmed_by_accountant', false))
-            ->when($this->status === 'balance', fn ($q) => $q->whereRaw('total - COALESCE((select sum(amount) from sale_payments where sale_payments.sale_id = sales.id), 0) > 0.005'));
+            ->when($this->status === 'balance', fn ($q) => $q->withOutstandingBalance());
 
         return view('livewire.sales.sales-history', [
             'sales' => $this->applySorting($query)->paginate($this->perPageValue()),
@@ -52,7 +52,7 @@ class SalesHistory extends Component
                 'verified' => Sale::notCancelled()->where('confirmed_by_accountant', true)->count(),
                 'reserved' => Sale::notCancelled()->where('confirmed_by_accountant', false)->count(),
                 'cancelled' => Sale::whereHas('cancellation')->count(),
-                'withBalance' => Sale::notCancelled()->whereRaw('total - COALESCE((select sum(amount) from sale_payments where sale_payments.sale_id = sales.id), 0) > 0.005')->count(),
+                'withBalance' => Sale::notCancelled()->withOutstandingBalance()->count(),
             ],
         ])->layout('components.layouts.app', ['title' => 'Sales History — Radharani Jewellery']);
     }

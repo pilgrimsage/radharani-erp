@@ -13,4 +13,9 @@ class StockAuditLine extends Model
     {
         return $this->belongsTo(Item::class);
     }
+
+    public function correction()
+    {
+        return $this->hasOne(StockAuditCorrection::class);
+    }
 }

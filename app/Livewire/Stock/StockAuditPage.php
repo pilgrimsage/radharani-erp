@@ -19,6 +19,7 @@ class StockAuditPage extends Component
 {
     #[Url(as: 'box', except: null)]
     public ?int $boxId = null;
+    public string $boxSearch = '';
 
     /** @var array<int, string> item_id => code, for expected pieces that were scanned */
     public array $present = [];
@@ -46,8 +47,12 @@ class StockAuditPage extends Component
     // Pieces the system believes are in this box right now (in stock, in any of its packets).
     private function expected()
     {
-        return Item::whereIn('packet_id', Box::findOrFail($this->boxId)->packets()->select('id'))
-            ->where('status', 'in_stock')->orderBy('category')->get();
+        return $this->expectedInBox(Box::findOrFail($this->boxId))->orderBy('category')->get();
+    }
+
+    private function expectedInBox(Box $box)
+    {
+        return Item::whereIn('packet_id', $box->packets()->select('id'))->where('status', 'in_stock');
     }
 
     public function scan(string $raw): void
@@ -85,10 +90,18 @@ class StockAuditPage extends Component
         $this->feedback = ['tone' => 'warning', 'code' => $code, 'message' => $item ? 'Extra: the system has it somewhere else.' : 'Extra: this code is not in the system.'];
     }
 
-    public function unmarkExtra(int $index): void
+    public function unmarkExtra(string $code): void
     {
-        unset($this->extra[$index]);
-        $this->extra = array_values($this->extra);
+        $this->extra = array_values(array_filter($this->extra, fn ($entry) => $entry['code'] !== $code));
+        $this->feedback = null;
+        $this->dispatch('scan-ready');
+    }
+
+    public function unmarkPresent(int $itemId): void
+    {
+        unset($this->present[$itemId]);
+        $this->feedback = null;
+        $this->dispatch('scan-ready');
     }
 
     public function save()
@@ -96,22 +109,23 @@ class StockAuditPage extends Component
         if (! $this->boxId) {
             return;
         }
-        $expected = $this->expected();
-        $missing = $expected->reject(fn ($i) => isset($this->present[$i->id]));
-
-        $audit = DB::transaction(function () use ($expected, $missing) {
+        $audit = DB::transaction(function () {
+            $box = Box::lockForUpdate()->findOrFail($this->boxId);
+            $expected = $this->expectedInBox($box)->get();
+            $present = $expected->filter(fn ($item) => isset($this->present[$item->id]));
+            $missing = $expected->reject(fn ($item) => isset($this->present[$item->id]));
             $audit = StockAudit::create([
                 'box_id' => $this->boxId,
                 'user_id' => Auth::id(),
                 'expected_count' => $expected->count(),
-                'present_count' => count($this->present),
+                'present_count' => $present->count(),
                 'missing_count' => $missing->count(),
                 'extra_count' => count($this->extra),
                 'note' => trim($this->note) ?: null,
             ]);
             $lines = [];
-            foreach ($this->present as $id => $code) {
-                $lines[] = ['item_id' => $id, 'code' => $code, 'result' => 'present'];
+            foreach ($present as $item) {
+                $lines[] = ['item_id' => $item->id, 'code' => $item->label, 'result' => 'present'];
             }
             foreach ($missing as $i) {
                 $lines[] = ['item_id' => $i->id, 'code' => $i->label, 'result' => 'missing'];
@@ -136,18 +150,52 @@ class StockAuditPage extends Component
         $this->showView = true;
     }
 
+    public function reconcileMissing(int $lineId): void
+    {
+        abort_unless(Auth::user()?->can('stock.audit') && Auth::user()->can('movement.approve'), 403);
+
+        $corrected = DB::transaction(function () use ($lineId) {
+            $audit = StockAudit::findOrFail($this->viewAuditId);
+            $box = Box::lockForUpdate()->findOrFail($audit->box_id);
+            $line = $audit->lines()->where('result', 'missing')->lockForUpdate()->findOrFail($lineId);
+            if ($box->audits()->where('id', '>', $audit->id)->exists() || $line->correction()->exists()) {
+                return false;
+            }
+
+            $item = $this->expectedInBox($box)->where('updated_at', '<=', $audit->created_at)
+                ->lockForUpdate()->find($line->item_id);
+            if (! $item) {
+                return false;
+            }
+
+            $line->correction()->create(['packet_id' => $item->packet_id, 'user_id' => Auth::id(), 'created_at' => now()]);
+            $item->update(['packet_id' => null, 'status' => 'on_hold']);
+
+            return true;
+        });
+        $this->dispatch('toast', message: $corrected ? 'Piece removed from the box and put on hold.' : 'The item or audit has changed. Check the latest audit.', type: $corrected ? 'success' : 'warning');
+    }
+
     public function render()
     {
         $expected = $this->boxId ? $this->expected() : collect();
-        $viewing = $this->viewAuditId ? StockAudit::with(['box:id,code', 'user:id,name', 'lines'])->find($this->viewAuditId) : null;
+        $viewing = $this->viewAuditId ? StockAudit::with(['box:id,code', 'user:id,name', 'lines.correction'])->find($this->viewAuditId) : null;
+        $canReconcile = $viewing?->box && Auth::user()?->can('movement.approve')
+            && ! $viewing->box->audits()->where('id', '>', $viewing->id)->exists();
 
         return view('livewire.stock.stock-audit', [
             'box' => $this->boxId ? Box::find($this->boxId) : null,
             'expected' => $expected,
+            'scanned' => $expected->filter(fn ($item) => isset($this->present[$item->id])),
             'missing' => $expected->reject(fn ($i) => isset($this->present[$i->id])),
-            'boxes' => $this->boxId ? collect() : Box::withMax('audits', 'created_at')->orderBy('code')->get(),
+            'boxes' => $this->boxId ? collect() : Box::withMax('audits', 'created_at')
+                ->when(trim($this->boxSearch) !== '', fn ($query) => $query->where('code', 'like', '%' . trim($this->boxSearch) . '%'))
+                ->orderBy('code')->get(),
             'history' => StockAudit::with(['box:id,code', 'user:id,name'])->latest('id')->limit(15)->get(),
             'viewing' => $viewing,
+            'currentExpected' => $viewing?->box ? $this->expectedInBox($viewing->box)->count() : null,
+            'reconcilableItems' => $canReconcile ? $this->expectedInBox($viewing->box)
+                ->where('updated_at', '<=', $viewing->created_at)->pluck('id')->all() : [],
         ])->layout('components.layouts.app', ['title' => 'Stock audit · Radharani Jewellery ERP']);
     }
 }

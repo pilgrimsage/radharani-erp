@@ -11,7 +11,7 @@
 </style></head><body>
 <div class="actions"><button onclick="window.print()">Print</button></div>
 <h1>Radharani Jewellery Works</h1>
-<div class="sub">{{ $sale->created_at->format('j M Y, g:i a') }} · {{ $sale->confirmed_by_accountant ? 'Bill ' . $sale->invoice_number : 'Not yet verified' }}</div>
+<div class="sub">{{ $sale->created_at->format('j M Y, g:i a') }} · {{ $sale->tally_number ? 'Bill ' . $sale->tally_number : ($sale->confirmed_by_accountant ? $sale->bill_number : 'Not yet verified') }}</div>
 <div><strong>{{ $sale->customer->name }}</strong> · {{ $sale->customer->phone }}@if ($sale->customer->gstin) · GSTIN {{ $sale->customer->gstin }}@endif</div>
 @if (! $sale->customer->is_walk_in && trim((string) $sale->customer->address) !== '')<div>{{ $sale->customer->address }}</div>@endif
 <div class="sub">Billed by {{ $sale->creator?->name }}</div>
@@ -36,6 +36,12 @@
 <table>
   <tbody>
     @foreach ($sale->payments as $p)<tr><td>Paid by {{ \App\Models\Sales\SalePayment::MODES[$p->mode] }} · {{ $p->created_at->format('j M Y') }}</td><td class="n">₹{{ number_format($p->amount, 2) }}</td></tr>@endforeach
+    @foreach ($sale->returns as $return)
+      <tr><td>Return #{{ $return->id }} · {{ $return->created_at->format('j M Y') }}</td><td class="n">- ₹{{ number_format($return->amount, 2) }}</td></tr>
+      @if ($return->settlement_amount > 0)
+        <tr><td>{{ \App\Models\Sales\SaleReturn::SETTLEMENTS[$return->settlement] }}</td><td class="n">₹{{ number_format($return->settlement_amount, 2) }}</td></tr>
+      @endif
+    @endforeach
     <tr class="total"><td>Balance</td><td class="n">₹{{ number_format($sale->balance, 2) }}</td></tr>
   </tbody>
 </table>

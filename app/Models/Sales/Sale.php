@@ -20,7 +20,7 @@ class Sale extends Model
     protected $fillable = [
         'customer_id', 'referral_customer_id', 'invoice_number', 'type',
         'additional_charges', 'discount', 'gst_jewellery_percent', 'gst_hallmark_percent', 'gst_amount', 'gst_hallmark_amount', 'round_off', 'final_discount', 'adjustment_type', 'adjustment_value', 'accountant_note',
-        'order_override_note', 'total', 'confirmed_by_accountant', 'created_by',
+        'order_override_note', 'total', 'confirmed_by_accountant', 'verified_without_tally', 'created_by',
     ];
 
     protected static function booted()
@@ -49,6 +49,24 @@ class Sale extends Model
         return $this->hasOne(SaleCancellation::class);
     }
 
+    public function returns()
+    {
+        return $this->hasMany(SaleReturn::class);
+    }
+
+    public function getReturnedAmountAttribute(): float
+    {
+        return (float) ($this->returns_sum_amount ?? ($this->relationLoaded('returns') ? $this->returns->sum('amount') : $this->returns()->sum('amount')));
+    }
+
+    public function scopeWithOutstandingBalance($query)
+    {
+        return $query->whereRaw('sales.total
+            - COALESCE((select sum(amount) from sale_returns where sale_returns.sale_id = sales.id), 0)
+            - COALESCE((select sum(amount) from sale_payments where sale_payments.sale_id = sales.id), 0)
+            + COALESCE((select sum(settlement_amount) from sale_returns where sale_returns.sale_id = sales.id), 0) > 0.005');
+    }
+
     public function isCancelled(): bool
     {
         return $this->relationLoaded('cancellation') ? $this->cancellation !== null : $this->cancellation()->exists();
@@ -74,13 +92,20 @@ class Sale extends Model
     /** Worked out, never stored: the bill less everything paid. */
     public function getBalanceAttribute(): float
     {
-        return round((float) $this->total - $this->paid, 2);
+        $settled = $this->returns_sum_settlement_amount ?? ($this->relationLoaded('returns') ? $this->returns->sum('settlement_amount') : $this->returns()->sum('settlement_amount'));
+
+        return max(0, round((float) $this->total - $this->returned_amount - $this->paid + (float) $settled, 2));
+    }
+
+    public function getTallyNumberAttribute(): ?string
+    {
+        return $this->confirmed_by_accountant && ! $this->verified_without_tally ? $this->invoice_number : null;
     }
 
     /** The bill number staff read: the Tally bill number once verified, else the holding reference. */
     public function getBillNumberAttribute(): string
     {
-        return $this->confirmed_by_accountant ? $this->invoice_number : 'Reserved #' . $this->id;
+        return $this->tally_number ?? ($this->confirmed_by_accountant ? 'Sale #' : 'Reserved #') . $this->id;
     }
 
     public function creator()
@@ -93,7 +118,7 @@ class Sale extends Model
     public function getActivitylogOptions(): LogOptions
     {
         return LogOptions::defaults()
-            ->logOnly(['customer_id', 'invoice_number', 'type', 'total', 'discount', 'confirmed_by_accountant', 'created_by'])
+            ->logOnly(['customer_id', 'invoice_number', 'type', 'total', 'discount', 'confirmed_by_accountant', 'verified_without_tally', 'created_by'])
             ->useLogName('sale');
     }
 }

@@ -40,13 +40,14 @@ class CustomerDashboard extends Component
         }
 
         $customer = Auth::guard('customer')->user()->load([
-            'sales' => fn ($q) => $q->notCancelled()->orderByDesc('created_at'),
+            'sales' => fn ($q) => $q->notCancelled()->withSum('payments', 'amount')->orderByDesc('created_at'),
             'sales.items.images',
+            'sales.returns.items',
             'installmentSchemes' => fn ($q) => $q->orderByDesc('start_date'),
             'installmentSchemes.payments' => fn ($q) => $q->orderBy('paid_on'),
         ]);
 
-        $saleInvoices = $customer->sales->pluck('invoice_number', 'id');
+        $saleInvoices = $customer->sales->pluck('bill_number', 'id');
 
         return view('livewire.portal.customer-dashboard', [
             'customer' => $customer,

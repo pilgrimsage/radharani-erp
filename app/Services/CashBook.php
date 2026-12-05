@@ -6,6 +6,7 @@ use App\Models\Cash\CashEntry;
 use App\Models\Customer\CustomerAdvance;
 use App\Models\Orders\OrderPayment;
 use App\Models\Sales\SalePayment;
+use App\Models\Sales\SaleReturn;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -45,7 +46,8 @@ class CashBook
 
         return round((float) SalePayment::where('mode', 'cash')->whereDate('created_at', '<=', $upTo)->sum('amount')
             + (float) OrderPayment::where('mode', 'cash')->whereDate('created_at', '<=', $upTo)->sum('amount')
-            + (float) $this->advances()->whereDate('created_at', '<=', $upTo)->sum('amount'), 2);
+            + (float) $this->advances()->whereDate('created_at', '<=', $upTo)->sum('amount')
+            - (float) SaleReturn::cashRefunds()->whereDate('created_at', '<=', $upTo)->sum('settlement_amount'), 2);
     }
 
     public function balance(string $book, string $upTo): float
@@ -86,6 +88,11 @@ class CashBook
             ]))->concat($this->advances()->with('customer:id,name', 'user:id,name')->whereDate('created_at', $date)->get()->map(fn ($a) => [
                 'at' => $a->created_at, 'source' => 'auto', 'id' => null, 'amount' => (float) $a->amount, 'kind' => 'receipt', 'note' => $a->occasion, 'reversed' => false, 'reverses' => null, 'transfer' => false,
                 'label' => 'Cash advance from ' . ($a->customer?->name ?? 'a customer'), 'user' => $a->user?->name, 'url' => null,
+            ]))->concat(SaleReturn::cashRefunds()->with('user:id,name')->whereDate('created_at', $date)->get()->map(fn ($return) => [
+                'at' => $return->created_at, 'source' => 'auto', 'id' => null, 'amount' => -(float) $return->settlement_amount,
+                'kind' => 'payment', 'note' => $return->reason, 'reversed' => false, 'reverses' => null, 'transfer' => false,
+                'label' => 'Cash refund on sale #' . $return->sale_id, 'user' => $return->user?->name,
+                'url' => route('sales.invoice', $return->sale_id),
             ]));
         }
 
